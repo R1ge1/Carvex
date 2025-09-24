@@ -1,4 +1,5 @@
-![7xaws2](htt![7xaws2](https://github.com/user-attachments/assets/f67ac755-b267-4634-92c6-822ce6b71db2)
+![7xaws2](https://github.com/user-attachments/assets/8b9ea876-a97d-48d2-8c51-2ba2061a8215)
+
 
 CRAZY?
 I WAS CRAZY ONCE 
