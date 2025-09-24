@@ -1,6 +1,6 @@
 ![7xaws2](https://github.com/user-attachments/assets/8b9ea876-a97d-48d2-8c51-2ba2061a8215)
 
-
+<br>
 CRAZY?
 I WAS CRAZY ONCE 
 THEY LOCKED ME IN A ROOM,
