@@ -1,3 +1,5 @@
+![7xaws2](htt![7xaws2](https://github.com/user-attachments/assets/f67ac755-b267-4634-92c6-822ce6b71db2)
+ps://github.com/user-attachments/assets/6e79360b-96da-4a71-a892-dfc9800ee43f)
 CRAZY?
 I WAS CRAZY ONCE 
 THEY LOCKED ME IN A ROOM,
