@@ -1,8 +1,3 @@
-https://img.shields.io/badge/Python-3.8%252B-blue
-https://img.shields.io/badge/GUI-CustomTkinter-green
-https://img.shields.io/badge/License-MIT-yellow
-https://img.shields.io/badge/Platform-Windows%2520%257C%2520Linux%2520%257C%2520macOS-lightgrey
-
 A powerful forensic data recovery application with a modern GUI that specializes in signature-based file carving and fragmentation analysis for digital forensics investigations. Based on the Cfreds NIST forensic recovery levels.
 
 ✨ Features
