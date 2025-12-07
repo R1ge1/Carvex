@@ -1,197 +1,171 @@
+# signature_carver.py (L0 & L1 Extraction Only)
+# --------------------------------------------
+# This file performs:
+#   L0 – Header/Footer Based Extraction
+#   L1 – Simple Contiguous Extraction (no fragmentation logic)
+
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
-from tqdm import tqdm
+import uuid
+import struct
+import mmap
+import json
+from datetime import datetime
 
-def find_files_by_signature(directory, signature_bytes):
-    """Find files by signature with parallel processing"""
-    if not os.path.isdir(directory):
-        raise ValueError(f"Invalid directory: {directory}")
+# ------------------- Configuration -------------------
+DEFAULT_BLOCK_SIZE = 64 * 1024
+MAX_EXTRACT_SIZE = 50 * 1024 * 1024
+MIN_AUDIO_BYTES = 256
 
-    matched_files = []
-    files_to_scan = []
-    
-    # Collect all files first for progress tracking
-    for root, _, files in os.walk(directory):
-        files_to_scan.extend([os.path.join(root, f) for f in files])
+FILE_SIGNATURES = {
+    "mp3": {"hdr": b"ID3", "type": "stream"},
+    "wav": {"hdr": b"RIFF", "foot": b"WAVE", "type": "container"},
+    "au":  {"hdr": b".snd", "type": "container"},
+    "wma": {"hdr": b"\x30\x26\xb2\x75\x8e\x66\xcf\x11", "type": "asf"},
+}
 
-    def check_file(path):
-        try:
-            with open(path, 'rb') as file:
-                if file.read(len(signature_bytes)) == signature_bytes:
-                    return path
-        except IOError:
-            return None
-
-    with ThreadPoolExecutor() as executor:
-        results = list(tqdm(
-            executor.map(check_file, files_to_scan),
-            total=len(files_to_scan),
-            desc="Scanning files"
-        ))
-    return [r for r in results if r is not None]
-
-def is_valid_jpeg(data):
-    """Strict JPEG validation"""
-    if not (data.startswith(b'\xff\xd8') and data.endswith(b'\xff\xd9')):
+# ------------------- Validators -------------------
+def is_probable_mp3(data):
+    if not data:
         return False
-    
-    # Check for JFIF or Exif markers
-    if len(data) > 20:
-        return (b'JFIF' in data[6:20]) or (b'Exif' in data[6:20])
-    return False
+    if data.startswith(b"ID3"):
+        return True
+    scan = data[:64*1024]
+    syncs = 0
+    i = 0
+    while i < len(scan) - 1 and syncs < 2:
+        if scan[i] == 0xFF and (scan[i+1] & 0xE0) == 0xE0:
+            syncs += 1
+            i += 2
+        else:
+            i += 1
+    return syncs >= 2
 
-def is_valid_pcx(data):
-    """More flexible PCX validation that handles real-world cases"""
-    if len(data) < 128:
-        return False
-    
+def is_probable_wav(data):
+    return len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WAVE"
+
+def is_probable_au(data):
+    return data.startswith(b".snd") and len(data) > 24
+
+def is_probable_wma(data):
+    sig = b"\x30\x26\xb2\x75\x8e\x66\xcf\x11"
+    return data.startswith(sig) and len(data) > 32
+
+VALIDATORS = {
+    "mp3": is_probable_mp3,
+    "wav": is_probable_wav,
+    "au": is_probable_au,
+    "wma": is_probable_wma,
+}
+
+# ------------------- Utility -------------------
+def _write(path, data):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+    return path
+
+# Fix WAV/ASF sizes
+
+def fix_riff_size(bs):
+    if not bs.startswith(b"RIFF") or len(bs) < 12:
+        return bs
+    total = len(bs) - 8
     try:
-        # Basic header checks
-        valid = (
-            data[0] == 0x0A and  # Manufacturer
-            data[1] in {0,1,2,3,4,5} and  # Version
-            data[2] in {0,1} and  # Encoding
-            data[3] in {1,2,4,8,24} and  # Expanded bits per pixel
-            int.from_bytes(data[8:10], 'little') > 0 and  # Width
-            int.from_bytes(data[10:12], 'little') > 0  # Height
-        )
-        
-        # Calculate expected file size
-        if valid:
-            width = int.from_bytes(data[8:10], 'little')
-            height = int.from_bytes(data[10:12], 'little')
-            planes = data[65]
-            bpp = data[3]
-            
-            # Different calculation for different versions
-            if data[1] in {0,2}:  # Older versions
-                expected_size = 128 + ((width * bpp + 7) // 8) * height
-            else:  # Newer versions
-                expected_size = 128 + width * height * planes * (bpp // 8)
-                
-            # Verify we have enough data
-            return len(data) >= expected_size
-        return False
+        return bs[:4] + struct.pack("<I", total) + bs[8:]
     except:
-        return False
+        return bs
 
-def carve_by_signature(input_file, output_dir):
-    """Enhanced carving with strict validation and size checks"""
-    # Validate inputs
-    if not os.path.isfile(input_file):
-        raise FileNotFoundError(f"Input file not found: {input_file}")
-    if os.path.getsize(input_file) == 0:
-        raise ValueError("Input file is empty")
-
-    # Extended signature database with strict validation
-    signatures = {
-        'jpg': {
-            'header': (b'\xff\xd8\xff\xe0', b'\xff\xd8\xff\xe1'),
-            'footer': b'\xff\xd9',
-            'validator': is_valid_jpeg,
-            'min_size': 1024,
-            'max_size': 50*1024*1024  # 50MB max
-        },
-        'png': {
-            'header': b'\x89PNG\r\n\x1a\n',
-            'footer': b'IEND\xaeB`\x82',
-            'validator': lambda d: True,
-            'min_size': 67,
-            'max_size': 50*1024*1024
-        },
-        'bmp': {
-            'header': b'BM',
-            'footer': None,
-            'validator': lambda d: len(d) > 54 and d.startswith(b'BM'),
-            'min_size': 54,
-            'max_size': 100*1024*1024
-        },
-        'gif': {
-            'header': (b'GIF87a', b'GIF89a'),
-            'footer': b'\x00\x3b',
-            'validator': lambda d: d.startswith((b'GIF87a', b'GIF89a')),
-            'min_size': 35,
-            'max_size': 10*1024*1024
-        },
-        'tif': {
-            'header': (b'\x49\x49\x2a\x00', b'\x4d\x4d\x00\x2a'),
-            'footer': None,
-            'validator': lambda d: True,
-            'min_size': 100,
-            'max_size': 100*1024*1024
-        },
-        'pcx': {
-            'header': b'\x0a',
-            'footer': None,
-            'validator': is_valid_pcx,
-            'min_size': 128,
-            'max_size': 10*1024*1024,
-            'require_full_header': True
-        }
-    }
-
+def fix_asf_size(bs):
+    sig = b"\x30\x26\xb2\x75\x8e\x66\xcf\x11"
+    if not bs.startswith(sig) or len(bs) < 24:
+        return bs
     try:
-        with open(input_file, 'rb') as f:
-            data = f.read()
-    except IOError as e:
-        raise IOError(f"Failed to read input file: {e}")
+        return bs[:16] + struct.pack("<Q", len(bs)) + bs[24:]
+    except:
+        return bs
 
-    os.makedirs(output_dir, exist_ok=True)
-    report = []
-    
-    for file_type, sig in signatures.items():
-        header = sig['header']
-        footer = sig['footer']
-        validator = sig['validator']
-        min_size = sig['min_size']
-        max_size = sig.get('max_size', float('inf'))
-        count = 0
-        
-        headers = header if isinstance(header, tuple) else (header,)
-        
-        for hdr in headers:
-            start = 0
+# ------------------- Main Class: L0 + L1 -------------------
+class SignatureCarver:
+    def __init__(self, image_path, output_dir, debug=False):
+        self.image_path = image_path
+        self.output_dir = output_dir
+        self.debug = debug
+        os.makedirs(self.output_dir, exist_ok=True)
+
+    def _load(self):
+        f = open(self.image_path, "rb")
+        try:
+            mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+            return f, mm
+        except:
+            f.seek(0)
+            data = f.read()
+            f.close()
+            return None, data
+
+    # ---------------- L0: contiguous extraction ----------------
+    def extract_L0(self, data):
+        saved = []
+        for fmt, sig in FILE_SIGNATURES.items():
+            hdr = sig["hdr"]
+            foot = sig.get("foot")
+            pos = 0
+            
             while True:
-                start = data.find(hdr, start)
-                if start == -1:
+                pos = data.find(hdr, pos)
+                if pos == -1:
                     break
-                    
-                # Special handling for PCX with full header check
-                if file_type == 'pcx' and sig.get('require_full_header'):
-                    if start + 128 > len(data):
-                        start += 1
-                        continue
-                    if not is_valid_pcx(data[start:start+128]):
-                        start += 1
-                        continue
-                
-                end_pos = data.find(footer, start + len(hdr)) if footer else len(data)
-                if end_pos == -1 and footer:
-                    break
-                
-                end_pos = end_pos + len(footer) if footer else len(data)
-                carved_data = data[start:end_pos]
-                
-                # Size validation
-                if not (min_size <= len(carved_data) <= max_size):
-                    start += 1
-                    continue
-                
-                if validator(carved_data):
-                    try:
-                        filename = f"{file_type}_{count}.{file_type}"
-                        output_path = os.path.join(output_dir, filename)
-                        with open(output_path, 'wb') as out:
-                            out.write(carved_data)
-                        report.append(
-                            f"{file_type.upper()} found at offset {start}-{end_pos} "
-                            f"({len(carved_data)} bytes) -> {filename}"
-                        )
-                        count += 1
-                    except IOError as e:
-                        report.append(f"Failed to save {file_type} at {start}: {str(e)}")
-                
-                start = end_pos if end_pos != -1 else start + 1
-    
-    return report
+
+                if foot:
+                    foot_rel = data.find(foot, pos + len(hdr))
+                    if foot_rel != -1:
+                        end = pos + foot_rel + len(foot)
+                    else:
+                        end = min(pos + MAX_EXTRACT_SIZE, len(data))
+                else:
+                    end = min(pos + MAX_EXTRACT_SIZE, len(data))
+
+                fragment = data[pos:end]
+                if len(fragment) >= MIN_AUDIO_BYTES and VALIDATORS[fmt](fragment[:8192]):
+                    if fmt == "wav": fragment = fix_riff_size(fragment)
+                    if fmt == "wma": fragment = fix_asf_size(fragment)
+
+                    filename = f"{os.path.basename(self.image_path)}_{fmt}_L0_{pos}.{fmt}"
+                    full_path = os.path.join(self.output_dir, filename)
+                    _write(full_path, fragment)
+                    saved.append(full_path)
+
+                pos = end
+        return saved
+
+    # ---------------- L1: simple contiguous scan ----------------
+    def extract_L1(self, data):
+        # L1 = same as L0 but without footer logic
+        saved = []
+        for fmt, sig in FILE_SIGNATURES.items():
+            hdr = sig["hdr"]
+            for m in re.finditer(re.escape(hdr), data):
+                start = m.start()
+                end = min(start + MAX_EXTRACT_SIZE, len(data))
+                fragment = data[start:end]
+                if fmt == "wav": fragment = fix_riff_size(fragment)
+                if fmt == "wma": fragment = fix_asf_size(fragment)
+
+                filename = f"{os.path.basename(self.image_path)}_{fmt}_L1_{start}.{fmt}"
+                full_path = os.path.join(self.output_dir, filename)
+                _write(full_path, fragment)
+                saved.append(full_path)
+        return saved
+
+    # ---------------- Runner ----------------
+    def run(self):
+        fh, data = self._load()
+        try:
+            all_saved = []
+            all_saved.extend(self.extract_L0(data))
+            all_saved.extend(self.extract_L1(data))
+            return all_saved
+        finally:
+            if isinstance(data, mmap.mmap): data.close()
+            if fh: fh.close()
