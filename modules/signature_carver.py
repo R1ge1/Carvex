@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from tqdm import tqdm
 
 # IMPORTANT: Ensure this import path is correct for your structure
-from signatures import FILE_SIGNATURES 
+from .signatures import FILE_SIGNATURES 
 
 
 def find_files_by_signature(directory, signature_bytes):
@@ -36,20 +36,27 @@ def find_files_by_signature(directory, signature_bytes):
     return [r for r in results if r is not None]
 
 
-def carve_by_signature(input_file, base_output_dir): 
-    """Enhanced carving with strict validation and size checks using an external signature database."""
-    # Validate inputs
-    if not os.path.isfile(input_file):
-        raise FileNotFoundError(f"Input file not found: {input_file}")
-    if os.path.getsize(input_file) == 0:
-        raise ValueError("Input file is empty")
-
-    try:
-        with open(input_file, 'rb') as f:
-            data = f.read()
-    except IOError as e:
-        raise IOError(f"Failed to read input file: {e}")
-
+def carve_by_signature(input_file, base_output_dir, input_data=None):
+    """
+    Enhanced carving with strict validation and size checks. 
+    Handles L0 (Non-Fragmented) and L1 (Sequentially Fragmented).
+    
+    input_data is optional and used for L4 Recursive Carving.
+    """
+    # --- Data Loading Logic for L0/L1/L4 ---
+    if input_data is not None:
+        data = input_data
+    else:
+        if not os.path.isfile(input_file):
+            raise FileNotFoundError(f"Input file not found: {input_file}")
+        if os.path.getsize(input_file) == 0:
+            raise ValueError("Input file is empty")
+        try:
+            with open(input_file, 'rb') as f:
+                data = f.read()
+        except IOError as e:
+            raise IOError(f"Failed to read input file: {e}")
+            
     os.makedirs(base_output_dir, exist_ok=True)
     report = []
     
@@ -84,20 +91,24 @@ def carve_by_signature(input_file, base_output_dir):
                         start += 1
                         continue
                 
-                # --- Determine the end position (end_pos) ---
-                if footer:
-                    # Files with explicit footers (JPG, PNG, GIF, DOCX/XLSX/PPTX)
-                    end_pos = data.find(footer, start + len(hdr))
-                    if end_pos == -1:
-                        # Fall back to max_size heuristic if footer isn't found
-                        end_pos = min(start + max_size, len(data))
-                    else:
-                        end_pos = end_pos + len(footer)
+                # --- L1 Logic: Determine the end position (end_pos) ---
                 
-                else:
-                    # Files without footers (PDF, BMP, TIF) - carve up to max size
-                    end_pos = min(start + max_size, len(data))
+                # 1. Attempt to find the footer (L0 Carving)
+                end_pos_footer = -1
+                if footer:
+                    end_pos_footer = data.find(footer, start + len(hdr))
+                    if end_pos_footer != -1:
+                        end_pos_footer += len(footer) # Footer found, boundary is clean
 
+                # 2. Determine end position using the best available heuristic:
+                if end_pos_footer != -1:
+                    # L0 Case: Found a clean footer
+                    end_pos = end_pos_footer
+                else:
+                    # L1 Case: Footer missing (fragmented) or file has no footer.
+                    # We carve up to the maximum expected size (relying on validator to confirm completion).
+                    end_pos = min(start + max_size, len(data))
+                
                 # --- Extract and Validate ---
                 carved_data = data[start:end_pos]
                 
@@ -109,9 +120,9 @@ def carve_by_signature(input_file, base_output_dir):
                 # Logic to handle validators that require the file_type argument (OOXML)
                 is_valid = False
                 if file_type in ['docx', 'xlsx', 'pptx']:
-                    # Call the lambda validator with the extra file_type argument
                     is_valid = validator(carved_data, file_type)
                 else:
+                    # PDF, DOC, XLS, PPT, and Graphics files are validated here for L1
                     is_valid = validator(carved_data)
 
 
@@ -120,25 +131,29 @@ def carve_by_signature(input_file, base_output_dir):
                         filename = f"{file_type}_{count}.{file_type}"
                         
                         # --- Use the type_output_dir ---
-                        output_path = os.path.join(type_output_dir, filename) 
+                        # If carving recursively (L4), save to the current base_output_dir
+                        final_output_dir = type_output_dir if input_data is None else base_output_dir
+                        output_path = os.path.join(final_output_dir, filename) 
                         
                         with open(output_path, 'wb') as out:
                             out.write(carved_data)
+                            
+                        # Report logic for L0/L1
+                        level = "L0" if end_pos_footer != -1 else "L1 (Sequential)"
                         report.append(
-                            f"{file_type.upper()} found at offset {start}-{end_pos} "
-                            f"({len(carved_data)} bytes) -> {os.path.join(file_type.upper(), filename)}"
+                            f"[{level}] {file_type.upper()} found at offset {start}-{end_pos} "
+                            f"({len(carved_data)} bytes) -> {os.path.join(os.path.basename(final_output_dir), filename)}"
                         )
                         count += 1
                     except IOError as e:
                         report.append(f"Failed to save {file_type} at {start}: {str(e)}")
                 
                 # --- Update start position for the next search ---
-                # Files with a footer (including OOXML) skip the carved block.
-                # PDF is manually added to the skip list as it has no footer.
-                if file_type == 'pdf' or footer:
+                # We skip the entire carved block if a footer was found or if it's a known non-overlapping type (like PDF)
+                if file_type in ['pdf', 'docx', 'xlsx', 'pptx'] or end_pos_footer != -1:
                     start = end_pos
                 else:
-                    # BMP and TIF are scanned byte-by-byte for overlap potential.
+                    # BMP, TIF, and Legacy DOC/XLS/PPT are scanned byte-by-byte for overlap potential.
                     start += 1
     
     return report

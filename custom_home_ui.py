@@ -1,13 +1,14 @@
-
+# custom_home_ui.py (MODIFIED)
 
 import customtkinter as ctk
 from tkinter import messagebox
 import tkinter as tk  
 import subprocess
 import sys
+# --- NEW IMPORT ---
+from carving_process_page import CarvingProcessPage 
 
-# Import the page from the separate file
-# NOTE: Make sure carving_page.py is in the same directory!
+# Import the existing page from the separate file
 from carving_page import CarvingSelectionPage 
 
 # === COLOR PALETTE BASED ON THE IMAGE ===
@@ -24,8 +25,10 @@ ctk.set_default_color_theme("blue")
 
 # =================================================================
 # --- HOMEPAGE CLASS (Screen 1) ---
+# ... (HomePage class remains unchanged)
 # =================================================================
 class HomePage(ctk.CTkFrame):
+# ... (contents remain the same)
     """The landing page with the main headline and CTA."""
     def __init__(self, parent, controller):
         super().__init__(parent, fg_color=PRIMARY_BG)
@@ -121,8 +124,8 @@ class CarvingApp(ctk.CTk):
         
         self.frames = {}
         
-        # List of all pages in the app (Imported page included here)
-        for F in (HomePage, CarvingSelectionPage):
+        # List of all pages in the app (NOW INCLUDES CarvingProcessPage)
+        for F in (HomePage, CarvingSelectionPage, CarvingProcessPage):
             page_name = F.__name__
             frame = F(parent=container, controller=self)
             
@@ -199,32 +202,32 @@ class CarvingApp(ctk.CTk):
         feature_text = (
             "Supported Carving Types:\n\n"
             "• Signature Carving: (Operational)\n"
-            "• Fragmentation Analysis: (WIP)\n"
-            "• Hash-Based Recovery: (WIP)\n"
-            "• Metadata Extraction: (Future)\n"
+            "• Fragmentation Analysis: (Operational)\n"
         )
         messagebox.showinfo("Features", feature_text)
 
+   # --- Inside the class CarvingApp ---
+
     def launch_mode(self, mode):
         # This function is called by buttons on the CarvingSelectionPage
-        if mode not in ["signature", "fragmentation", "hash"]:
+        if mode not in ["signature", "fragmentation"]:
             messagebox.showerror("Invalid Mode", f"The mode '{mode}' is not recognized.")
             return
 
-        if mode != "signature":
-            messagebox.showinfo("Work In Progress", f"The **{mode.capitalize()}** mode is currently under development.")
-            return
-
-        self.status.configure(text=f"Starting {mode} mode...")
-        self.update()
+        # --- MODIFICATION: Switch to the interactive process page ---
+        self.status.configure(text=f"Initializing {mode} mode...")
         
-        try:
-            # Assumes 'gui_interface.py' exists and accepts the mode as an argument
-            subprocess.Popen([sys.executable, "gui_interface.py", mode])
-            self.status.configure(text=f"{mode.capitalize()} mode launched")
-        except Exception as e:
-            messagebox.showerror("Error", f"Failed to start {mode} mode:\n{str(e)}")
-            self.status.configure(text="Ready")
+        # 1. Get the process page instance
+        process_page = self.frames["CarvingProcessPage"]
+        
+        # 2. Setup the page content for the selected mode
+        process_page.setup_mode(mode)
+        
+        # 3. Switch the view to the process page
+        self.show_frame("CarvingProcessPage")
+        
+        # NOTE: The execution logic is now self-contained in CarvingProcessPage.run_carving
+        # The 'subprocess.Popen' call is removed, making the app single-window.
 
     def show_about(self):
         about_text = (
