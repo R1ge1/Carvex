@@ -85,28 +85,7 @@ python gui_interface.py signature
 
 # Fragmentation Analysis  
 python gui_interface.py fragmentation
-🏗️ Project Architecture
-Core Components
-text
-data-carver/
-├── main.py                      # Application entry point
-├── custom_home_ui.py            # Main GUI application class
-├── carving_page.py              # Mode selection interface
-├── carving_process_page.py      # Carving execution interface
-├── gui_interface.py             # Legacy GUI (standalone)
-├── modules/
-│   ├── signature_carver.py      # Signature carving hub system
-│   ├── fragmentation_carver.py  # Fragmentation analysis module
-│   ├── report_generator.py      # Multi-format report generation
-│   ├── signatures.py            # File signature database
-│   └── carvers/                 # Specialist carving modules
-│       ├── graphic_carver.py    # Graphics file recovery
-│       ├── document_carver.py   # Document file recovery
-│       ├── audio_carver.py      # Audio file recovery
-│       ├── video_carver.py      # Video file recovery
-│       ├── archive_carver.py    # Archive file recovery
-│       └── advanced_*.py        # Deep scanning modules (L2-L5)
-└── assets/                      # GUI assets (icons, images)
+
 Carving Levels Supported
 L0: Non-fragmented files with clear headers/footers
 
@@ -143,28 +122,3 @@ Memory-mapped file I/O for large datasets
 Progress bars with tqdm integration
 
 Efficient byte scanning algorithms
-
-📁 Output Structure
-text
-output_directory/
-├── [file_type]_files/           # Organized by file type
-│   ├── jpg_files/
-│   ├── png_files/
-│   ├── pdf_files/
-│   └── ...
-├── signature_report.txt         # Detailed carving log
-├── signature_report.json        # Structured data export
-├── signature_report.csv         # Tabular data export
-└── fragmentation_report.*       # Fragmentation analysis reports
-🧪 Testing
-Test Files
-The repository includes sample test files for validation:
-
-test_data/ - Sample disk images and fragmented files
-
-test_results/ - Expected output for verification
-
-Running Tests
-bash
-python tests/test_carvers.py
-python tests/test_gui.py
